@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
 # The npk-pack binaries this action may run: <npk-pack-version> <target> <sha256>, from NeoSymbian/store's release
 # npk-pack-<version>. tools/pin.sh <version> fills them in. UNPINNED makes the action refuse to download (fail closed).
-v1 x86_64-unknown-linux-musl UNPINNED
-v1 aarch64-unknown-linux-musl UNPINNED
+v1 x86_64-unknown-linux-musl 86c17e139d6e20218a8b0e85cf428001afedb8d2c318bc20d817158ad7354473
+v1 aarch64-unknown-linux-musl 1953a0f6b98ab784e12ee21719df85873ac78c6cd75337c733f94e303cc58bde
