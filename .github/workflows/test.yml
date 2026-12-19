@@ -1,0 +1,115 @@
+# SPDX-License-Identifier: Apache-2.0
+# The action against a mock store (test/mock-store.py): OIDC + Dev, token + Stable, a refused upload, and the pins
+# (unpinned: the download must refuse; pinned: it must work).
+name: test
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Build npk-pack from NeoSymbian/store
+        run: |
+          git clone -q --depth 1 https://github.com/NeoSymbian/store "$RUNNER_TEMP/store"
+          cargo build -q --release --locked --manifest-path "$RUNNER_TEMP/store/Cargo.toml" -p npk --features pack --bin npk-pack
+          cp "$RUNNER_TEMP/store/target/release/npk-pack" "$RUNNER_TEMP/npk-pack"
+      - name: A throwaway CI key, a package and the mock store
+        run: |
+          "$RUNNER_TEMP/npk-pack" keygen --out "$RUNNER_TEMP/ci.key" >"$RUNNER_TEMP/ci.pub"
+          key=$(cat "$RUNNER_TEMP/ci.key")
+          echo "::add-mask::$key"
+          { echo "TEST_KEY=$key"; echo "TEST_PUB=$(cat "$RUNNER_TEMP/ci.pub")"; } >>"$GITHUB_ENV"
+          mkdir "$RUNNER_TEMP/pkg"
+          # a header-only V-format E32 EXE (npk-pack checks the header, the store never runs it)
+          python3 - "$RUNNER_TEMP/pkg/hello.exe" <<'PY'
+          import struct, sys
+          h = bytearray(156)
+          for off, v in [(0, 0x1000007A), (8, 0xE1000001), (16, 0x434F5045), (44, 0x02000028), (128, 0xE1000001), (136, 1 << 13)]:
+              struct.pack_into("<I", h, off, v)
+          open(sys.argv[1], "wb").write(h)
+          PY
+          printf '%s\n' --key hello --uid 0xE1000001 --version 0.3.0 --code 1 --name Hello --app HELLO.EXE \
+            --exe HELLO.EXE=hello.exe >"$RUNNER_TEMP/pkg/hello.args"
+          nohup python3 test/mock-store.py 8765 "$RUNNER_TEMP/log.jsonl" >"$RUNNER_TEMP/mock.log" 2>&1 &
+          for _ in $(seq 50); do curl -s -o /dev/null http://127.0.0.1:8765/ && break; sleep 0.2; done
+
+      - id: dev
+        name: OIDC, Dev, notes given
+        uses: ./
+        with:
+          package: ${{ runner.temp }}/pkg
+          channel: dev
+          ci-key: ${{ env.TEST_KEY }}
+          store-url: http://127.0.0.1:8765
+          npk-pack: ${{ runner.temp }}/npk-pack
+          notes: "Ünïcode notes\nline 2"
+      - id: stable
+        name: API token, Stable, one .args file
+        uses: ./
+        with:
+          package: ${{ runner.temp }}/pkg/hello.args
+          channel: stable
+          ci-key: ${{ env.TEST_KEY }}
+          token: nst_test
+          store-url: http://127.0.0.1:8765/
+          npk-pack: ${{ runner.temp }}/npk-pack
+      - id: refused
+        name: A refused upload fails the step
+        continue-on-error: true
+        uses: ./
+        with:
+          package: ${{ runner.temp }}/pkg
+          channel: dev
+          ci-key: ${{ env.TEST_KEY }}
+          token: nst_refuse
+          store-url: http://127.0.0.1:8765
+          npk-pack: ${{ runner.temp }}/npk-pack
+      - id: pinned
+        name: The pinned npk-pack download
+        continue-on-error: true
+        uses: ./
+        with:
+          package: ${{ runner.temp }}/pkg
+          channel: dev
+          ci-key: ${{ env.TEST_KEY }}
+          token: nst_test
+          store-url: http://127.0.0.1:8765
+
+      - name: Check what the store got
+        env:
+          REFUSED: ${{ steps.refused.outcome }}
+          PINNED: ${{ steps.pinned.outcome }}
+        run: |
+          log=$RUNNER_TEMP/log.jsonl
+          cat "$log"
+          line() { sed -n "$1p" "$log"; }
+          version=0.3.$(git rev-list --count HEAD)
+          code=$(date -u -d "@$(git show -s --format=%ct HEAD)" +%y%m%d%H%M)
+          ok='.key == "hello" and .version == $v and .code == ($c | tonumber) and .signer == $p and .problems == []'
+          line 1 | jq -e --arg v "$version" --arg c "$code" --arg p "$TEST_PUB" "$ok"' and .channel == "dev"
+            and .token == "jwt" and .aud == "http://127.0.0.1:8765" and .notes == "Ünïcode notes\nline 2"
+            and .source == null'
+          line 2 | jq -e --arg v "$version" --arg c "$code" --arg p "$TEST_PUB" "$ok"' and .channel == "stable"
+            and .token == "nst_test" and (.source | endswith(env.GITHUB_SHA)) and .notes == null'
+          line 3 | jq -e '.token == "nst_refuse" and (.problems | length) == 1'
+          test "$REFUSED" = failure
+          if grep -q UNPINNED npk-pack.pins; then
+            test "$PINNED" = failure # fails closed: nothing downloaded, nothing uploaded
+            test "$(wc -l <"$log")" -eq 3
+          else
+            test "$PINNED" = success
+            line 4 | jq -e --arg v "$version" --arg c "$code" --arg p "$TEST_PUB" "$ok"
+          fi

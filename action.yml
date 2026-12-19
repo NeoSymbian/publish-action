@@ -1,0 +1,50 @@
+# SPDX-License-Identifier: Apache-2.0
+name: Publish to NeoStore
+description: Pack, sign and upload NeoSymbian apps (.npk) to NeoStore. A push to main publishes Dev, a tag vX.Y.Z Stable.
+author: NeoSymbian
+branding:
+  icon: upload-cloud
+  color: blue
+
+inputs:
+  package:
+    description: >-
+      What to publish: a folder of npk-pack argument files (`<key>.args`, as the NeoSymbian build writes out/npk), one
+      `.args` file, or a ready `.npk` (uploaded as it is: no stamping, no signing).
+    required: true
+  channel:
+    description: "`dev` or `stable`. Default: refs/heads/* -> dev, refs/tags/v* -> stable."
+    default: ''
+  ci-key:
+    description: The CI key's Ed25519 seed (64 hex digits), from a secret. Needed to pack `.args`.
+    default: ''
+  token:
+    description: A NeoStore API token (`nst_...`). Without it the action uses the job's GitHub OIDC token.
+    default: ''
+  notes:
+    description: Release notes (at most 4 KB). Default the release body (release events) or the annotated tag message.
+    default: ''
+  store-url:
+    description: The NeoStore server; also the OIDC token's audience.
+    default: https://store.neosymbian.org
+  npk-pack-version:
+    description: The npk-pack release to download (its sha256 must be pinned in this action's npk-pack.pins).
+    default: v1
+  npk-pack:
+    description: A local npk-pack binary to use instead of the pinned download (self-built or the action's self-test).
+    default: ''
+
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      run: '"$GITHUB_ACTION_PATH/publish.sh"'
+      env:
+        PACKAGE: ${{ inputs.package }}
+        CHANNEL: ${{ inputs.channel }}
+        CI_KEY: ${{ inputs.ci-key }}
+        TOKEN: ${{ inputs.token }}
+        NOTES: ${{ inputs.notes }}
+        STORE_URL: ${{ inputs.store-url }}
+        NPK_PACK_VERSION: ${{ inputs.npk-pack-version }}
+        NPK_PACK: ${{ inputs.npk-pack }}
