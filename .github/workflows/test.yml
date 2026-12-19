@@ -106,7 +106,7 @@ jobs:
             and .token == "nst_test" and (.source | endswith(env.GITHUB_SHA)) and .notes == null'
           line 3 | jq -e '.token == "nst_refuse" and (.problems | length) == 1'
           test "$REFUSED" = failure
-          if grep -q UNPINNED npk-pack.pins; then
+          if grep -q " UNPINNED$" npk-pack.pins; then # a pin line, not the comment
             test "$PINNED" = failure # fails closed: nothing downloaded, nothing uploaded
             test "$(wc -l <"$log")" -eq 3
           else
